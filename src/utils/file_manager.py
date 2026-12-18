@@ -16,6 +16,8 @@ class FileManager:
         return cls._instance
 
     def __init__(self):
+        if hasattr(self, "file_lock"):
+            return
         self.file_lock = threading.Lock()
         self.global_variable = GlobalVariableManager()
 

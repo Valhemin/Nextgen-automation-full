@@ -22,7 +22,7 @@ class Logg(object):
     def print(self, txt: str):
         with self._lock:
             print(txt)
-            cleaned = re.sub('\[[0-9;]+[a-zA-Z]', ' ', txt)
+            cleaned = re.sub(r'\[[0-9;]+[a-zA-Z]', ' ', txt)
             with open(self._name, 'a+', encoding="utf-8") as f:
                 f.write(f'{cleaned}\n')
 

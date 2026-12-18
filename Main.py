@@ -3,7 +3,11 @@ import os
 import logging
 import webbrowser
 import asyncio
-from qasync import QEventLoop
+from urllib.parse import urlsplit
+
+import requests
+from dotenv import dotenv_values
+from qasync import QEventLoop, asyncClose, asyncSlot
 from platform import system
 from subprocess import Popen
 from PySide6.QtCore import Qt, QDateTime
@@ -30,7 +34,10 @@ class SplashScreen(QWidget):
 
         self.license_layout = QHBoxLayout()
         
+        settings = dotenv_values(os.path.join(os.path.dirname(__file__), ".env"))
+        self.license_url = os.getenv("LICENSE_CHECK_URL", settings.get("LICENSE_CHECK_URL") or "").strip()
         self.license_input = QLineEdit()
+        self.license_input.setEchoMode(QLineEdit.Password)
         self.license_input.setPlaceholderText("Enter License Key")
         self.license_layout.addWidget(self.license_input)
 
@@ -57,37 +64,62 @@ class SplashScreen(QWidget):
         layout.addWidget(self.link_label)
 
         self.setLayout(layout)
-        self.check_license()
+        if not self.license_url:
+            logging.info("Local mode: LICENSE_CHECK_URL is not configured")
+            self.show_spinner(True)
+            asyncio.ensure_future(self.initialize_controllers_and_open_main())
 
     def open_browser_support(self):
         webbrowser.open('https://discord.gg/5K7vHxFt')
 
-    def check_license(self):
-        license_key = self.license_input.text()
+    @asyncSlot()
+    async def check_license(self):
+        if not self.check_button.isEnabled():
+            return
+        key = self.license_input.text().strip()
+        if not key:
+            self.state_license.setText("Enter a license key")
+            return
         self.show_spinner(True)
-        
-        # if self.validate_license(license_key):
-        if True:
-            asyncio.ensure_future(self.initialize_controllers_and_open_main())
+        valid = await asyncio.to_thread(self.validate_license, key)
+        if not self.isVisible():
+            return
+        if valid:
+            self.license_input.clear()
+            await self.initialize_controllers_and_open_main()
         else:
             self.show_spinner(False)
-            self.state_license.setText("Invalid License Key!")
-            
+            self.state_license.setText("License invalid or service unavailable")
+
     def validate_license(self, license_key: str) -> bool:
-        return license_key == "123"
+        try:
+            endpoint = urlsplit(self.license_url)
+            local = endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+            if endpoint.scheme != "https" and not (local and endpoint.scheme == "http"):
+                return False
+            response = requests.get(
+                self.license_url,
+                json={"license_key": license_key},
+                timeout=(3, 8),
+                allow_redirects=False,
+            )
+            if response.status_code != 200:
+                return False
+            payload = response.json()
+            if not isinstance(payload, dict) or type(payload.get("EC")) is not int:
+                return False
+            record = payload.get("DT")
+            return payload["EC"] == 0 and isinstance(record, dict) and record.get("active") is True
+        except (ValueError, requests.RequestException):
+            return False
 
     def show_spinner(self, show: bool):
         self.license_input.setVisible(not show)
+        self.check_button.setEnabled(not show)
         self.check_button.setVisible(not show)
-        if not show:
-            self.state_license.setText("")  
-        self.setFixedSize(400, 300)  
+        self.state_license.clear()
+        self.spinner_label.setVisible(show)
         self.spinner_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.spinner_label.setVisible(show)        
-
-        self.license_layout.addStretch()  
-        self.license_layout.addWidget(self.spinner_label)
-        self.license_layout.addStretch()
 
     async def initialize_controllers_and_open_main(self):
         self.main_window.initialize_ui()
@@ -163,14 +195,13 @@ class MyMainWindow(QMainWindow, Ui_MyMainWindow):
         elif system() == "Darwin":  # MacOS
             Popen(["open", folder_path])
 
-    def closeEvent(self, event):
-        self.control_common.save_config_on_exit()
-        self.control_common.close_all_thread()
-        if asyncio.get_event_loop().is_running():
-            asyncio.get_event_loop().stop() 
+    @asyncClose
+    async def closeEvent(self, event):
+        if hasattr(self, "control_common"):
+            await self.control_common.close_all_thread()
+            self.control_common.save_config_on_exit()
         event.accept()
-        QApplication.quit()
-    
+
 class MyNextTeam:
     def __init__(self):
         self.app = QApplication(sys.argv)

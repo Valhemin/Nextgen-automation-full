@@ -31,7 +31,8 @@ class BrowserManager:
         remaining_width = screen_width - first_win_size[0] - offset
 
         # Tính số lượng profile tối đa trên một hàng ngang
-        max_profiles_per_row = min(max(1, remaining_width // (max(first_win_size[0], min_size[0]) * 0.5 + offset)), max_workers)
+        column_width = max(first_win_size[0], min_size[0]) // 2 + offset
+        max_profiles_per_row = min(max(1, remaining_width // column_width), max_workers)
 
         # Tính số hàng cần thiết
         num_rows = (num_profiles + max_profiles_per_row - 1) // max_profiles_per_row
@@ -51,7 +52,9 @@ class BrowserManager:
 
     @staticmethod
     def calculate_window_layout(profiles_selected: list[dict], max_workers: int, min_size: tuple[int, int] = (200, 400)) -> list[dict]:
-        num_profiles = len(profiles_selected)
+        if max_workers < 1:
+            raise ValueError("max_workers must be positive")
+        num_profiles = min(len(profiles_selected), max_workers)
         screen_width, screen_height = BrowserManager.get_screen_size()
 
         window_configurations = []
@@ -67,7 +70,7 @@ class BrowserManager:
         offset_y = 10
 
         # Chia các profile thành các nhóm dựa trên max_workers
-        for batch_start in range(0, num_profiles, max_workers):
+        for batch_start in range(0, len(profiles_selected), max_workers):
             current_batch = profiles_selected[batch_start:batch_start + max_workers]
 
             # Cấu hình cho profile đầu tiên trong nhóm
@@ -97,7 +100,8 @@ class BrowserManager:
 
                     # Đảm bảo không vượt quá chiều cao màn hình
                     if current_y + second_batch_size[1] > screen_height:
-                        break  # Nếu không còn không gian, thoát khỏi vòng lặp
+                        # Reuse a visible position when there is no room for another row.
+                        current_x = current_y = profiles_in_current_row = 0
 
                     # Tính toán kích thước cho profile tiếp theo
                     win_size = (
